@@ -1,0 +1,41 @@
+
+name: hmm
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.12
+  - pip
+
+  # Scientific computing
+  - numpy
+  - scipy
+  - pandas
+  - numba
+
+  # Visualization
+  - matplotlib-base
+  - seaborn
+
+  # Statistics and numerical methods
+  - statsmodels
+
+  # Utilities
+  - tqdm
+  - joblib
+
+  # Jupyter
+  - ipykernel
+  - jupyterlab
+  - notebook
+
+  # Machine learning
+  - pytorch
+
+  # Testing
+  - pytest
+
+  # Particle filtering
+  - pip:
+      - particles

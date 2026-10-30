@@ -1,0 +1,328 @@
+
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{newtxtext}
+\usepackage{newtxmath}
+\usepackage[hmargin=2.5cm,vmargin=3cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0.65em}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\numberwithin{equation}{section}
+
+\begin{document}
+
+% ==================================================
+% HEADER
+% ==================================================
+
+\noindent
+\begin{minipage}[t]{0.55\textwidth}
+\textbf{VANOVERSCHELDE Tobias}\\
+\textbf{JUSKEVICIUS Joris}\\
+\textbf{DODANI Andrea}\\
+\textbf{MACE Samuel}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.40\textwidth}
+\raggedleft
+\textbf{ENSAE}\\
+\small 2026--2027
+\end{minipage}
+
+\vspace{0.6cm}
+
+\begin{center}
+{\large\bfseries
+Particle Filtering for Nonlinear Financial Diffusions:
+A Comparison of Continuous-Time Filtering Methods
+and the Bootstrap Particle Filter
+\par}
+\end{center}
+
+\vspace{0.5cm}
+
+\tableofcontents
+
+\vspace{0.5cm}
+
+% ==================================================
+% 1. INTRODUCTION
+% ==================================================
+
+\section{Introduction}
+\label{sec:introduction}
+
+Many financial models describe the evolution of an
+underlying variable through a continuous-time stochastic
+process. Such models arise naturally in the study of
+interest rates, volatility and other financial quantities.
+
+In practice, these processes are generally observed only
+at discrete times, and the available measurements may be
+affected by observation noise. Recovering information
+about the underlying process therefore leads to a
+filtering problem.
+
+Sequential Monte Carlo methods provide a flexible
+framework for approximating filtering distributions
+when the underlying dynamics are nonlinear or
+non-Gaussian \cite{chopin2020}.
+
+Among these methods, the Bootstrap Particle Filter
+constitutes a natural benchmark. Its simplicity,
+however, comes with potential limitations when
+observations are highly informative.
+
+Recent developments in continuous-time filtering
+seek to improve particle propagation by incorporating
+information from the observations directly into the
+dynamics of the simulated processes.
+
+In particular, the approach developed in
+\cite{chopin2022} relies on Doob's $h$-transform
+to construct observation-guided diffusion processes.
+
+The numerical behaviour of these approaches is
+investigated in the context of nonlinear financial
+diffusions, with particular attention to the influence
+of observation noise on filtering accuracy and
+computational efficiency.
+
+% ==================================================
+% 2. BOOTSTRAP PARTICLE FILTER
+% ==================================================
+
+\section{Bootstrap Particle Filter}
+\label{sec:bootstrap}
+
+\subsection{Filtering Framework}
+
+Consider a state-space model consisting of a latent
+Markov process $(X_t)_{t\geq 0}$ and an observation
+process $(Y_t)_{t\geq 0}$.
+
+The latent process is characterized by an initial
+distribution $P_0$ and transition kernels
+$P_t(x_{t-1},dx_t)$.
+
+Conditional on the latent state $X_t=x_t$, the
+observation $Y_t$ admits a density
+$f_t(y_t\mid x_t)$.
+
+The filtering distribution is defined by
+
+\begin{equation}
+\pi_t(dx_t)
+=
+\mathbb{P}
+\left(
+X_t\in dx_t
+\mid Y_{0:t}=y_{0:t}
+\right).
+\label{eq:filtering}
+\end{equation}
+
+For nonlinear or non-Gaussian models, this
+distribution is generally not available
+in closed form.
+
+\subsection{Particle Approximation}
+
+Particle filtering approximates the distribution
+in Equation~\eqref{eq:filtering} by a weighted
+empirical measure:
+
+\begin{equation}
+\pi_t^N(dx_t)
+=
+\sum_{n=1}^{N}
+W_t^n\delta_{X_t^n}(dx_t),
+\label{eq:particles}
+\end{equation}
+
+where $X_t^n$ denotes particle $n$ and
+$W_t^n$ its normalized weight.
+
+For a test function $\varphi$, the corresponding
+Monte Carlo approximation is
+
+\begin{equation}
+\pi_t(\varphi)
+\approx
+\sum_{n=1}^{N}
+W_t^n\varphi(X_t^n).
+\end{equation}
+
+\subsection{Bootstrap Algorithm}
+
+The Bootstrap Particle Filter uses the transition
+kernel of the latent process as its proposal
+distribution.
+
+In the Feynman--Kac notation of
+\cite{chopin2020}, this corresponds to
+
+\begin{equation}
+M_t(x_{t-1},dx_t)
+=
+P_t(x_{t-1},dx_t),
+\end{equation}
+
+with potential function
+
+\begin{equation}
+G_t(x_{t-1},x_t)
+=
+f_t(y_t\mid x_t).
+\end{equation}
+
+At each time step, particles are resampled
+according to their previous weights and
+propagated through the transition kernel:
+
+\begin{equation}
+X_t^n
+\sim
+P_t\left(
+X_{t-1}^{A_t^n},dx_t
+\right),
+\end{equation}
+
+where $A_t^n$ denotes the ancestor index
+of particle $n$.
+
+The new importance weights are then
+
+\begin{equation}
+w_t^n
+=
+f_t(y_t\mid X_t^n),
+\qquad
+W_t^n
+=
+\frac{w_t^n}
+{\sum_{m=1}^{N}w_t^m}.
+\end{equation}
+
+The resulting weighted particle system
+approximates the filtering distribution
+at time $t$.
+
+A key feature of the bootstrap algorithm
+is that particle propagation does not
+depend on the current observation.
+
+Consequently, when the observation
+likelihood is strongly concentrated,
+many proposed particles may receive
+negligible weights, leading to
+particle degeneracy.
+
+This limitation motivates the use
+of observation-guided proposals,
+considered in the following section.
+
+% ==================================================
+% 3. ADVANCED FILTERING METHOD
+% ==================================================
+
+\section{Continuous-Time Guided Particle Filtering}
+\label{sec:advanced}
+
+% To be developed:
+% Doob's h-transform
+% Construction of guided diffusion dynamics
+% Approximation of the guiding function
+% Importance weighting and implementation
+
+% ==================================================
+% 4. FINANCIAL DIFFUSION MODEL
+% ==================================================
+
+\section{Nonlinear Financial Diffusion Model}
+\label{sec:diffusion}
+
+% To be developed:
+% Financial model from Elerian, Chib and Shephard
+% Stochastic differential equation
+% Parameter specification
+% Discrete observations with Gaussian noise
+% Numerical simulation and empirical data
+
+% ==================================================
+% 5. NUMERICAL COMPARISON
+% ==================================================
+
+\section{Numerical Experiments and Results}
+\label{sec:experiments}
+
+% To be developed:
+% Experimental protocol
+% Simulation settings
+% Observation noise scenarios
+% Filtering accuracy
+% Monte Carlo variability
+% Computational efficiency
+% Results and discussion
+
+% ==================================================
+% 6. CONCLUSION
+% ==================================================
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+% To be developed:
+% Main findings
+% Interpretation
+% Limitations and extensions
+
+% ==================================================
+% REFERENCES
+% ==================================================
+
+\begin{thebibliography}{99}
+
+\bibitem{chopin2020}
+N. Chopin and O. Papaspiliopoulos,
+\textit{An Introduction to Sequential Monte Carlo},
+Springer Series in Statistics,
+Springer, 2020.
+
+\bibitem{chopin2022}
+\textit{Computational Doob's h-transforms for
+Online Filtering of Discretely Observed Diffusions},
+2022.
+\url{https://arxiv.org/abs/2206.03369}
+
+\bibitem{elerian2001}
+O. Elerian, S. Chib and N. Shephard,
+``Likelihood Inference for Discretely Observed
+Nonlinear Diffusions,''
+\textit{Econometrica},
+vol. 69, no. 4,
+pp. 959--993, 2001.
+
+\bibitem{particles}
+N. Chopin,
+\textit{particles: Sequential Monte Carlo
+in Python}.
+\url{https://github.com/nchopin/particles}
+
+\end{thebibliography}
+
+\end{document}
