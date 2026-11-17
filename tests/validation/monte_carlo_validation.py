@@ -10,7 +10,7 @@ from scripts.models.linear_gaussian import (
 )
 from scripts.filters.bootstrap import run_bootstrap
 from scripts.utils.metrics import rmse
-from scripts.experiments.validate_bootstrap import kalman_filter
+from tests.validation.validate_bootstrap import kalman_filter
 
 
 def main():

@@ -13,6 +13,12 @@ venv/
 env/
 conda-env/
 
+# Generated data and results
+data/*
+!data/.gitkeep
+results/*
+!results/.gitkeep
+
 # Jupyter
 .ipynb_checkpoints/
 
