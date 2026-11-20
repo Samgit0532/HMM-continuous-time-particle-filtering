@@ -9,7 +9,7 @@ dependencies:
   - pip
 
   # Scientific computing
-  - numpy
+  - numpy<2  # particles 0.4 requires numpy<2
   - scipy
   - pandas
   - numba
