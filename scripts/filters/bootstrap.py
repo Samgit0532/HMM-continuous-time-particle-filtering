@@ -15,6 +15,8 @@ class FilterResult:
     means: np.ndarray
     ess: np.ndarray
     runtime: float
+    log_likelihood: float
+    log_likelihood_increments: np.ndarray
 
 
 def run_bootstrap(
@@ -80,6 +82,8 @@ def run_bootstrap(
 
         means = []
         ess = []
+        loglik_increments = []
+        previous_loglik = 0.0
 
         start = perf_counter()
 
@@ -88,6 +92,9 @@ def run_bootstrap(
                 np.sum(pf.W * pf.X)
             )
             ess.append(pf.wgts.ESS)
+            cumulative_loglik = float(pf.logLt)
+            loglik_increments.append(cumulative_loglik - previous_loglik)
+            previous_loglik = cumulative_loglik
 
         runtime = perf_counter() - start
 
@@ -98,4 +105,6 @@ def run_bootstrap(
         means=np.asarray(means),
         ess=np.asarray(ess),
         runtime=runtime,
+        log_likelihood=float(previous_loglik),
+        log_likelihood_increments=np.asarray(loglik_increments),
     )

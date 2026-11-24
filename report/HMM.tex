@@ -1,0 +1,401 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,booktabs,microtype,hyperref,array,graphicx,tikz,pgfplots,float}
+\usetikzlibrary{arrows.meta,positioning}
+\pgfplotsset{compat=1.18}
+\usepackage{caption}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=blue!55!black,urlcolor=blue!55!black}
+\numberwithin{equation}{section}
+\setlength{\parskip}{0.52em}
+\setlength{\parindent}{1em}
+\begin{document}
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\LARGE\bfseries Neural-Guided Particle Filtering for a Nonlinear Financial Diffusion\par}
+\vspace{0.7cm}
+{\large Numerical implementation, control learning and Monte Carlo assessment\par}
+\vspace{2cm}
+{\large
+\textbf{VANOVERSCHELDE Tobias}\\[0.3cm]
+\textbf{JUSKEVICIUS Joris}\\[0.3cm]
+\textbf{DODANI Andrea}\\[0.3cm]
+\textbf{MACE Samuel}
+\par}
+\vspace{0.5cm}
+{\small
+\href{https://github.com/Samgit0532/HMM-continuous-time-particle-filtering}
+{\texttt{github.com/Samgit0532/HMM-continuous-time-particle-filtering}}
+\par}
+\vspace{0.5cm}
+
+{\large Research Project --- ENSAE\par}
+\vfill
+\end{titlepage}
+\tableofcontents
+\clearpage
+\section{Introduction}\label{sec:intro}
+Continuous-time financial models often describe interest-rate factors and other positive mean-reverting quantities by stochastic diffusions, whereas the information available to an analyst consists of discrete, imperfect measurements. Filtering seeks to infer the current latent factor using observations received so far. The quality of this inference depends both on the statistical information in the observations and on the numerical method used to incorporate it.
+
+The bootstrap particle filter propagates particles according to the latent model and subsequently weights them by the latest observation. This simple mechanism may be inefficient when measurement noise is small: few proposed states may be compatible with a precise observation. Observation-guided proposals instead incorporate the next measurement into propagation. The Doob $h$-transform provides the corresponding continuous-time mathematical construction, and computational approximations make it usable when the guiding function is unavailable analytically \cite{cdt}.
+
+This project implements and compares established methods rather than introducing a new filtering theory. We first constructed an exact-transition CIR simulator and a bootstrap reference, then developed neural CDT guidance, positive proposal schemes, numerical control validation and reproducible Monte Carlo experiments. Our principal question is how the observation-noise variance $R$ changes the relative behavior of bootstrap and guided filtering, particularly in effective sample size (ESS), variability of estimated log-likelihood, filtering accuracy and computational cost. The experiments extend from one-dimensional filtering to five independent CIR components, with a completed multidimensional campaign comprising 9,000 filter runs.
+
+\section{Problem Setting and CIR Model}\label{sec:model}
+\subsection{Latent state and noisy observations}
+Throughout, $Y_t$ denotes the latent financial factor and $X_k$ its observation at $t_k=k\Delta$:
+\begin{align}
+ dY_t&=(\alpha-\beta Y_t)\,dt+\sigma\sqrt{Y_t}\,dW_t,\qquad Y_0=y_0>0,\label{eq:cir}\\
+ X_k&=Y_{t_k}+\varepsilon_k,\qquad \varepsilon_k\overset{\mathrm{iid}}\sim\mathcal N(0,R).\label{eq:obs}
+\end{align}
+The reference parameters are $\alpha=0.5$, $\beta=0.2$, $\sigma=\sqrt{0.05}$, $y_0=1$, and $\Delta=0.2$. The long-run mean is $\alpha/\beta$ and the mean-reversion speed is $\beta$. The Feller condition $2\alpha\ge\sigma^2$ prevents a strictly positive CIR process from hitting zero, but does not guarantee positivity of a naive explicit Euler approximation. The Gaussian measurement model is a deliberate benchmark specification, not a calibration to market data \cite{elerian}.
+
+\subsection{Exact transition law}
+For $s>0$, the CIR transition can be sampled as
+\begin{align}
+Y_{t+s}\mid Y_t=y&\overset d=c_s Z,\qquad Z\sim\chi'^2_{\nu}(\lambda_s(y)),\\
+c_s&=\frac{\sigma^2(1-e^{-\beta s})}{4\beta},\quad \nu=\frac{4\alpha}{\sigma^2},\quad
+\lambda_s(y)=\frac{4\beta e^{-\beta s}y}{\sigma^2(1-e^{-\beta s})}.
+\end{align}
+The exact grid-point transition is useful for simulating reference latent paths, for bootstrap propagation and for evaluating transition-density ratios in guided importance sampling. It avoids Euler transition bias at the sampled times; it does not supply a continuously observed sample path.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_03.png}
+\caption{The same simulated CIR trajectory observed under three Gaussian noise variances. Figure reproduced directly from the research notebook.}\label{fig:nb-observations}
+\end{figure}
+
+\section{Bootstrap Particle Filtering}\label{sec:bootstrap}
+Let $\pi_k(dy)=\mathbb P(Y_{t_k}\in dy\mid X_{0:k}=x_{0:k})$. A particle approximation is $\pi_k^N(dy)=\sum_{i=1}^N W_k^i\delta_{Y_k^i}(dy)$ with normalized weights. In the bootstrap filter, after resampling if required,
+\begin{equation}
+Y_k^i\sim p_{\Delta}^{\mathrm{CIR}}(\cdot\mid Y_{k-1}^{A_k^i}),\qquad
+\widetilde w_k^i=g_R(x_k\mid Y_k^i),\qquad
+g_R(x\mid y)=\frac{e^{-(x-y)^2/(2R)}}{\sqrt{2\pi R}}.
+\end{equation}
+The normalized ESS is
+\begin{equation}\mathrm{nESS}_k=\frac{1}{N\sum_i(W_k^i)^2}\in[1/N,1].\end{equation}
+Under a resample--propagate--weight convention with equal post-resampling weights, the incremental likelihood estimate is $\widehat\ell_k=N^{-1}\sum_i\widetilde w_k^i$ and $\log\widehat Z_K=\sum_k\log\widehat\ell_k$. Other resampling conventions require the corresponding weighted incremental normalizers. We use the Python \texttt{particles} library for the bootstrap benchmark \cite{particles}. Importantly, $\mathrm{Var}(\log\widehat Z_K)$ is not $\mathrm{Var}(\widehat Z_K)$; the two should not be conflated.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_06.png}
+\caption{Illustrative Bootstrap filtering of the simulated CIR trajectory. Reproduced from the research notebook; this lightweight demonstration is distinct from the Monte Carlo benchmark.}\label{fig:nb-bootstrap}
+\end{figure}
+
+\section{Observation-Guided Filtering and Doob's Transform}\label{sec:doob}
+For an observation $x$ at the end of an interval and remaining time $\tau$, define
+\begin{equation}
+h(\tau,y;x)=\mathbb E[g_R(x\mid Y_{t+\tau})\mid Y_t=y]
+=\int_0^\infty g_R(x\mid z)p_\tau^{\mathrm{CIR}}(z\mid y)\,dz.\label{eq:h}
+\end{equation}
+The observation-conditioned drift associated with the exact transform is
+\begin{equation}
+b_h(\tau,y;x)=\alpha-\beta y+\sigma^2y\,\partial_y\log h(\tau,y;x).\label{eq:drift}
+\end{equation}
+Writing $a(y)=\sigma\sqrt y$, the corresponding Brownian-scale guiding control is
+\begin{equation}c^*(\tau,y;x)=a(y)\partial_y\log h(\tau,y;x).\label{eq:control}\end{equation}
+For small $R$, a distant observation may require a large control to steer particles toward plausible terminal states. This motivates explicit validation in less typical observation regions (Section~\ref{sec:training}). The continuous-time transform, numerical approximation of $h$, neural approximation of $c^*$, and discretization of the resulting proposal are distinct objects. An approximate neural control does not make the numerical proposal an exact conditioned CIR process.
+
+\section{Learning the Doob Control with Neural Networks}\label{sec:neural}
+\subsection{What is being learned, and why?}
+The networks in this project are not forecasting an asset price and are not trained to predict the next CIR state. Their target is a \emph{guiding control}: a function specifying how strongly to alter the diffusion drift when a future noisy observation is already known. For an interval of length $T=\Delta$, let $\tau=T-t$ denote the remaining time, $y$ the current latent CIR state and $x$ the observation at the end of the interval. The exact Brownian-scale control is
+\begin{equation}
+ c^*(\tau,y,x)=\sigma\sqrt{y}\,\partial_y\log h(\tau,y;x).
+ \label{eq:exactcontrolagain}
+\end{equation}
+The dependence on all three arguments is essential. Changing $y$ changes the starting point from which the observation must be reached; changing $x$ changes the target; changing $\tau$ changes how much time remains to move toward that target. Moreover, the observation variance $R$ enters through $g_R$ and changes the required strength of the control.
+
+Numerical guidance computes the integral defining $h$ and a spatial derivative, often repeatedly for every particle at every propagation substep. This is an appropriate reference calculation but an expensive online operation. A neural network shifts much of this effort into \emph{offline training}: after training, guidance consists of forward evaluations of a relatively small function approximator. Training time must nevertheless be included in any total-cost comparison, especially if a trained network is used only a few times. The measured online trade-off is reported in Section~\ref{sec:results}.
+
+\subsection{Two networks with different responsibilities}
+Our TensorFlow/Keras implementation trains two fully connected networks jointly. They solve distinct parts of a stochastic terminal-matching problem, rather than representing two competing estimators.
+
+\paragraph{Initial-value network.} The network $N_{0,\phi}(y_0,x)$ receives the latent state at the start of the observation interval and its future noisy observation. It returns one scalar approximating the initial value $V_0$ of an auxiliary process related to $-\log h(T,y_0;x)$. This initial condition must vary with the state and observation: a single learned constant could not represent the range of terminal targets encountered during training. For a fixed interval length and observation variance, those two inputs are sufficient for the initial-value approximation.
+
+\paragraph{Time-dependent control network.} The second network $N_\phi(\tau,y,x)$ receives remaining time, current latent state and future observation. Its scalar output is trained to approximate the negative Brownian-scale Doob control,
+\begin{equation}
+ N_\phi(\tau,y,x)\approx-\sigma\sqrt{y}\,\partial_y\log h(\tau,y;x),\qquad
+ c_\phi(\tau,y,x)=-N_\phi(\tau,y,x).
+ \label{eq:neuralcontrol}
+\end{equation}
+The minus sign is a convention inherited from the auxiliary formulation: $N_\phi$ enters the auxiliary stochastic integral, whereas $c_\phi$ is the control added to the Brownian-scale drift of the CIR state. Keeping the signs separate avoids a common implementation error. During training, $N_{0,\phi}$ sets $V_0$ and $N_\phi$ controls the evolving state and auxiliary process. During particle filtering, only $N_\phi$ is needed to evaluate the guiding drift; the initial-value network is not queried by the filter.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[>=Latex,node distance=9mm, every node/.style={font=\small},block/.style={draw,rounded corners,align=center,minimum height=9mm,inner sep=5pt}]
+\node[block] (input0) {$y_0,\ x$};
+\node[block,right=of input0] (n0) {$N_{0,\phi}$\\initial value};
+\node[block,right=of n0] (v0) {$V_0$};
+\node[block,below=16mm of input0] (input) {$\tau,\ y_t,\ x$};
+\node[block,right=of input] (n) {$N_\phi$\\dynamic control};
+\node[block,right=of n] (control) {$c_\phi=-N_\phi$};
+\node[block,right=of control] (state) {controlled CIR\\and auxiliary $V$};
+\draw[->] (input0)--(n0);\draw[->] (n0)--(v0);
+\draw[->] (input)--(n);\draw[->] (n)--(control);\draw[->] (control)--(state);
+\draw[->] (v0.east) -- ++(7mm,0) |- (state.north);
+\end{tikzpicture}
+\caption{Roles of the two jointly trained networks. The initial-value output initializes the auxiliary process; the dynamic network supplies the control used in training and subsequently in filtering. This is a schematic, not an experimental result.}\label{fig:networks}
+\end{figure}
+
+\subsection{Architecture and activation functions}
+Both networks are multilayer perceptrons with three hidden layers of 64 neurons each and $\tanh$ activations. Thus, $N_{0,\phi}$ has two scalar inputs and one scalar output, whereas $N_\phi$ has three scalar inputs and one scalar output. A hidden layer takes the form
+\begin{equation}
+ z^{(\ell+1)}=\tanh\!\left(W^{(\ell)}z^{(\ell)}+b^{(\ell)}\right),
+\end{equation}
+with a final scalar output layer. The input dimension is low, but the target function is nonlinear in state, observation and time. A moderate-width MLP is therefore a practical compromise between expressiveness and repeated evaluation cost. The smooth $\tanh$ nonlinearity is a natural candidate for a smoothly varying control field; it does not, by itself, guarantee accurate gradients, good boundary behavior or stable filtering. This architecture is our implementation choice, not an established optimum or a claim to reproduce every architectural choice in the reference study. No extensive architecture search is reported.
+
+\subsection{The controlled state and stochastic terminal condition}
+For a fixed future observation $x$, the controlled CIR process satisfies formally
+\begin{equation}
+ dY_t^{\phi}=\bigl[\alpha-\beta Y_t^{\phi}+\sigma\sqrt{Y_t^{\phi}}\,c_\phi(T-t,Y_t^{\phi},x)\bigr]dt
+ +\sigma\sqrt{Y_t^{\phi}}\,dW_t.
+ \label{eq:controlledcir}
+\end{equation}
+An auxiliary scalar process is initialized at $V_0=N_{0,\phi}(y_0,x)$ and evolves, in the convention used here, as
+\begin{equation}
+ dV_t=-\frac12 N_\phi(T-t,Y_t^\phi,x)^2dt+N_\phi(T-t,Y_t^\phi,x)dW_t.
+ \label{eq:auxiliary}
+\end{equation}
+Both stochastic equations use the \emph{same} Brownian motion. At the end of the interval the terminal target is $-\log g_R(x\mid Y_T^\phi)$, so the learning objective is
+\begin{equation}
+ \mathcal L(\phi)=\mathbb E\!\left[\left(V_T+\log g_R(x\mid Y_T^\phi)\right)^2\right].
+ \label{eq:loss}
+\end{equation}
+This is a stochastic terminal-consistency loss rather than a regression loss against numerical control labels. The initial-value network learns where the auxiliary process should start; the dynamic network learns how its drift and stochastic fluctuations should evolve so that the terminal residual is small over simulated trajectories. The underlying computational Doob-transform formulation comes from the cited literature~\cite{cdt}; the CIR discretization, architecture and training-data construction are choices made in this project. A small training loss alone is not a guarantee of an accurate control away from the training distribution.
+
+\subsection{One training iteration, from simulated paths to gradients}
+For each optimization iteration, we first draw starting states $y_0$, future observation targets $x$ and independent Brownian-increment sequences $\Delta W_j\sim\mathcal N(0,\delta)$ for $j=0,\ldots,M-1$, with $M\delta=T$. We evaluate $N_{0,\phi}(y_0,x)$ to initialize $V_0$. At substep $j$, we compute $\tau_j=T-j\delta$, evaluate $n_j=N_\phi(\tau_j,Y_j,x)$ and set $c_j=-n_j$. The state is advanced with the positive Lamperti update described in Section~\ref{sec:proposals}, while the auxiliary process uses the same $\Delta W_j$:
+\begin{align}
+ V_{j+1}&=V_j-\tfrac12n_j^2\delta+n_j\Delta W_j,\label{eq:discreteV}\\
+ Y_{j+1}&=\mathcal S_{\delta}(Y_j,c_j,\Delta W_j),\label{eq:discreteY}
+\end{align}
+where $\mathcal S_{\delta}$ denotes the drift-implicit Lamperti scheme. At the terminal step we compute $g_R(x\mid Y_M)$, form $V_M+\log g_R(x\mid Y_M)$, square it, average over the batch and update both networks by gradient-based optimization. This is repeated for many newly sampled batches.
+
+The implementation uses an \emph{iterative, detached-state} gradient convention. In the forward pass, the controlled state uses $c_j=-n_j$, and the auxiliary update is coded equivalently as
+\begin{equation}
+ V_{j+1}=V_j+\left(\tfrac12n_j^2+c_jn_j\right)\delta+n_j\Delta W_j.
+ \label{eq:implementedV}
+\end{equation}
+Since $c_j=-n_j$ numerically, this equals~\eqref{eq:discreteV} in value. However, the code applies \texttt{tf.stop\_gradient} to the control passed to the state simulator and to the resulting propagated state. The detached $c_j$ in~\eqref{eq:implementedV} also changes the \emph{gradient} of that expression relative to naively differentiating the simplified $-n_j^2/2$ term. The $n_j$ evaluations within the auxiliary residual remain differentiable, as does the initial-value network. Thus \texttt{tf.stop\_gradient} does not freeze neural learning; it avoids differentiating through the entire recursively simulated state trajectory. This distinction matters when interpreting the implemented optimization algorithm and comparing it with a fully differentiated discretization.
+
+\subsection{Why no numerical control labels are needed}
+The training objective only requires simulated paths, the future observation and its Gaussian likelihood. We do not supply values of $\partial_y\log h$ to the optimizer as labels. This avoids solving the expensive numerical integral and derivative at every training sample. After training, we compare $c_\phi$ with a separately computed numerical CIR control on held-out states, remaining times and observations. That independent comparison tests the object actually used by the filter, whereas the terminal loss tests the stochastic consistency objective on sampled paths. The two diagnostics answer different questions.
+
+\subsection{Positivity during training and sources of approximation error}
+An explicit Euler--Maruyama step for the square-root CIR diffusion can produce a negative state, even when the continuous-time Feller condition excludes zero. This would make $\sqrt{Y}$ undefined and disrupt training. With the Lamperti coordinate $Z=2\sqrt Y/\sigma$, the diffusion coefficient becomes one and the uncontrolled drift contains a repulsive term proportional to $1/Z$. The positive implicit root in~\eqref{eq:implicit} provides the update used in training under the stated parameter conditions. This numerical choice addresses positivity, not exactness: its finite-step error can affect the terminal residual and therefore the learned control. Refinement in the number of substeps and checks near the boundary remain necessary.
+
+\subsection{Training distribution, random seeds and practical limitations}
+The batch construction uses 1,000 trajectories, arranged as ten distinct future observations with 100 independently simulated Brownian paths per observation. Repeating a target across many Brownian paths estimates how the terminal condition behaves under different stochastic realizations, rather than giving each path a new target. Typical targets alone may undersample observation--state configurations requiring a large control, especially at small $R$. We therefore mix typical observations with a configurable proportion of extreme observations (\texttt{extreme\_sigma=3.0}). The completed four-way comparison and its non-monotonic control-RMSE results appear in Section~\ref{sec:training}; they motivated the 30\% setting, but do not establish its general optimality.
+
+Training seeds 42, 43 and 44 denote separately initialized network weights and independently generated stochastic training trajectories. Each seed is a fresh optimization run, not a continuation of the previous model. Repeating training assesses sensitivity to initialization and stochastic optimization; it does not automatically prevent overfitting. These seeds differ in purpose from the seeds used to generate independent CIR datasets and the seeds used to repeat particle filtering on a fixed dataset. Important limitations are imperfect coverage of rare states, behavior close to zero, short remaining times, small-$R$ approximation difficulty, discretization error, optimization variability and offline training expense. These motivate independent control validation and the noise-sensitivity analysis rather than an assumption that neural guidance is accurate everywhere.
+
+\section{Numerical Proposals and Importance Corrections}\label{sec:proposals}
+\subsection{Lamperti proposal}
+Set $Z_t=2\sqrt{Y_t}/\sigma$. It\^o's formula gives
+\begin{equation}dZ_t=\left[\frac{2\alpha/\sigma^2-1/2}{Z_t}-\frac\beta2 Z_t\right]dt+dW_t.\label{eq:lamperti}\end{equation}
+The controlled drift adds $c_\phi$ in the $Z$ coordinate. For a substep of length $\delta$, freezing the control at the beginning of the step, the positive implicit update solves
+\begin{equation}(1+\tfrac\beta2\delta)Z'=Z+c_\phi\delta+\Delta W+\frac{(2\alpha/\sigma^2-1/2)\delta}{Z'}.\label{eq:implicit}\end{equation}
+The positive quadratic root is used, then $Y'=\sigma^2(Z')^2/4$. A correct proposal density must account for the transformed Gaussian innovation and the change of variables; positivity alone does not establish correctness of importance weights.
+
+\subsection{Direct-state lognormal proposal}
+The second implementation uses a locally moment-matched positive lognormal transition in the original $Y$ coordinate, with the same learned control $c_\phi$. It is a different numerical proposal, not a different definition of the Doob control. Its explicit lognormal density is evaluated in the importance correction.
+
+\subsection{Weighting and validation}
+For either proposal density $q_j(y'\mid y,x)$ and exact CIR transition $p_\delta^{\mathrm{CIR}}$, the substep correction is
+\begin{equation}\log\omega_j=\log p_\delta^{\mathrm{CIR}}(y'\mid y)-\log q_j(y'\mid y,x).\label{eq:weights}\end{equation}
+The accumulated correction over substeps is combined with the endpoint observation likelihood. This density-ratio construction is the basis for targeting the CIR grid-point model, provided the implemented proposal densities, Jacobians, resampling and normalizers are mutually consistent. We implemented numerical checks of proposal positivity and weight calculations; consistency of marginal-likelihood estimates across methods remains an important independent diagnostic. An increased ESS is not a substitute for this check.
+
+\section{Training Strategy and Independent Control Validation}\label{sec:training}
+Training uses batches of 1,000 trajectories arranged as 10 distinct observations with 100 independent Brownian paths per observation. To expose the networks to regions requiring stronger controls, a fraction of observations is drawn from an extreme-observation component with \texttt{extreme\_sigma=3.0}. The comparison at $R=0.01$ used four enrichment fractions, three independent training seeds (42, 43 and 44) per fraction and 5,000 iterations per run. Control accuracy was assessed against an independent numerical reference rather than inferred solely from the terminal training loss.
+
+The observed mean control RMSEs appear in Table~\ref{tab:extreme} and Figure~\ref{fig:extreme}. The 30\% setting was the best mean among the four tested settings and reduced RMSE by approximately $100(0.521-0.348)/0.521=33.2\%$ relative to no enrichment. However, the 20\% setting was worse than both 10\% and 0\%; the response is clearly non-monotonic. Three training seeds do not establish a universally optimal mixture. The empirical result motivates, but does not prove the optimality of, the 30\% choice for the completed multi-$R$ campaign.
+\begin{table}[htbp]\centering
+\caption{Mean control RMSE at $R=0.01$ across three training seeds, 5,000 training iterations per seed. Values supplied from the completed enrichment experiment.}\label{tab:extreme}
+\begin{tabular}{rr}\toprule Extreme observations & Mean control RMSE\\\midrule
+0\% & 0.521\\10\% & 0.362\\20\% & 0.536\\30\% & 0.348\\\bottomrule\end{tabular}
+\end{table}
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,bar width=14pt,width=.76\textwidth,height=5.5cm,ymin=0,ymax=.62, ylabel={Mean control RMSE},xlabel={Extreme-observation fraction},symbolic x coords={0,10,20,30},xtick=data,xticklabels={0\%,10\%,20\%,30\%},nodes near coords,nodes near coords align={vertical}]
+\addplot coordinates {(0,.521) (10,.362) (20,.536) (30,.348)};
+\end{axis}\end{tikzpicture}
+\caption{Observed mean control RMSE across three independent training seeds at $R=0.01$ after 5,000 iterations. Lower is better; the response is not monotonic.}\label{fig:extreme}
+\end{figure}
+A smaller terminal loss is not necessarily evidence of a more accurate control on independently sampled states and observations. Validation must examine the learned control itself, including gradients, near-boundary states, extreme observations and the terminal-time region. Numerical integration of~\eqref{eq:h}, followed by checked spatial differentiation, provides a separate reference for this purpose.
+
+\section{Experimental Protocol and Reproducibility}\label{sec:protocol}
+The workflow separates CIR data generation, filtering algorithms, numerical and neural guidance, training, evaluation and experiment orchestration. Configurations, checkpoints, CSV metrics and independent seeds for latent datasets, filtering repetitions and neural training are retained. Each filter receives the same simulated observations within a matched comparison. We report filtering RMSE,
+\begin{equation}\mathrm{RMSE}=\sqrt{K^{-1}\sum_{k=1}^K(\widehat Y_{t_k}-Y_{t_k})^2},\end{equation}
+normalized ESS, estimated log marginal likelihood, its conditional Monte Carlo variance over filtering seeds and runtime. Conditional variance is estimated by varying the filtering randomness while holding the dataset and trained neural network fixed. Variation across independent datasets measures a different source of uncertainty; variation across neural training seeds measures a third. These cannot be treated as interchangeable replications.
+
+The numerical reference evaluates~\eqref{eq:h} using SciPy integration and spatial finite differences. An accelerated implementation uses vectorized Gauss--Hermite quadrature; its accuracy still depends on quadrature and differentiation tolerances. In a small benchmark ($N=10$, two substeps), the reported runtime decreased from approximately 36.6 seconds to 0.262 seconds per filter run. The substantial improvement enabled independent control comparisons but did not eliminate the cost of repeated quadrature at realistic particle counts. The full-filter benchmark is reported below.
+
+The Python implementation, numerical experiments, pretrained
+neural networks, and Jupyter notebook are available in the
+project's GitHub repository:
+
+\begin{center}
+\url{https://github.com/Samgit0532/HMM-continuous-time-particle-filtering}
+\end{center}
+
+The repository includes instructions for reproducing the
+experiments, together with selected pretrained checkpoints
+and saved results. Computationally expensive experiments
+can be reproduced using the scripts described in the README.
+
+
+\section{Results: From One Dimension to Higher Dimensions}\label{sec:results}
+\subsection{What the numerical control costs}
+The numerical approximation of the Doob control is useful for checking the learned function, but repeatedly integrating the CIR transition density is expensive. In our benchmark at $R=0.01$, $N=500$ and 20 substeps, accelerated numerical Lamperti guidance required 109.38 seconds per filter run, compared with 4.08 seconds for neural Lamperti guidance. This is a factor of approximately 26.8 in online runtime, excluding network training. It motivated our use of numerical control for independent validation and neural control for repeated filtering experiments. The bootstrap filter is considerably faster than either guided method.
+
+\subsection{Why state RMSE alone was not enough}
+We initially compared the filter estimate $\widehat m_k^N$ with the simulated state $Y_{t_k}$. This measures state-estimation error, but also includes uncertainty that cannot be eliminated by increasing the number of particles. We therefore built a deterministic grid approximation $m_k^{\mathrm{ref}}$ of the conditional mean and measured
+\begin{equation}
+\mathrm{RMSE}_{\mathrm{MC}}=\left(\frac{1}{K}\sum_{k=1}^K\bigl(\widehat m_k^N-m_k^{\mathrm{ref}}\bigr)^2\right)^{1/2}.
+\end{equation}
+The two RMSEs answer different questions. The first asks how close the filter is to the hidden path; the second asks how accurately the particle approximation computes the filtering mean. We used exact CIR transition densities in the grid filter and checked convergence by refining the grid and enlarging its upper boundary. The maximum transition-mass error at the artificial boundary should not be confused with the mass lost by the predictive distribution actually encountered by the filter. The reference remains a numerical approximation, not an analytic solution.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_17.png}
+\caption{Normalized effective sample size and variability of estimated log-likelihood across observation-noise levels in the one-dimensional experiments. Original notebook plot.}\label{fig:nb-r-ess}
+\end{figure}
+
+\subsection{One-dimensional comparison across particle counts}
+At $R=0.01$, our independent one-dimensional reference experiments used three simulated datasets and ten filtering seeds per dataset. Table~\ref{tab:oned} shows the mean Monte Carlo RMSE. Guidance improves accuracy at a fixed particle count, but the difference becomes small in absolute terms at $N=500$. The RMSE against the hidden state remains much closer across methods, because observation uncertainty dominates once particle approximation error is sufficiently small.
+\begin{table}[htbp]\centering\small
+\caption{Mean Monte Carlo RMSE in one dimension at $R=0.01$; three datasets, ten filtering seeds per dataset.}\label{tab:oned}
+\begin{tabular}{rrrr}\toprule
+$N$ & Bootstrap & CDT--Lamperti & CDT--lognormal\\\midrule
+50 & 0.022388 & 0.015364 & 0.015391\\
+100 & 0.015113 & 0.011196 & 0.011116\\
+250 & 0.009478 & 0.006830 & 0.006864\\
+500 & 0.006653 & 0.004842 & 0.004814\\\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_20.png}
+\caption{Monte Carlo RMSE against the grid reference as a function of particle count for three noise variances. Original notebook plot.}\label{fig:nb-one-n}
+\end{figure}
+
+\subsection{Robustness to neural training seeds}
+The networks are trained separately for each observation-noise variance $R$, with fixed CIR parameters and observation interval. For each $R$, training seeds 42, 43 and 44 represent three independent optimizations, not sequential updates of the same weights. Their control accuracy is checked against the numerical Doob reference on held-out configurations. We also repeated filtering with these different checkpoints to test whether the final filter performance depends strongly on neural initialization. Table~\ref{tab:trainrobust} reports the mean and across-training-seed standard deviation of Monte Carlo RMSE at $N=500$. Three seeds give a useful sensitivity check, not a definitive uncertainty assessment.
+\begin{table}[htbp]\centering\small
+\caption{Robustness to training seeds at $N=500$; mean Monte Carlo RMSE $\pm$ standard deviation across three trained networks.}\label{tab:trainrobust}
+\begin{tabular}{rrr}\toprule
+$R$ & CDT--Lamperti & CDT--lognormal\\\midrule
+0.01 & 0.00487 $\pm$ 0.00008 & 0.00488 $\pm$ 0.00012\\
+0.0625 & 0.00979 $\pm$ 0.00034 & 0.00999 $\pm$ 0.00013\\
+1 & 0.01840 $\pm$ 0.00057 & 0.01854 $\pm$ 0.00055\\
+\bottomrule\end{tabular}\end{table}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_23.png}
+\caption{Variation of Monte Carlo RMSE across independently trained neural checkpoints, with error bars over training seeds. Original notebook plot.}\label{fig:nb-trainseed}
+\end{figure}
+
+\section{Extending the Experiment to Independent CIR Components}\label{sec:multiD}
+The one-dimensional study motivated a second question: does guidance become more useful when a single particle must agree with several observations simultaneously? We considered $d$ independent CIR coordinates, each with the same fixed CIR parameters, and independent Gaussian observation noise of variance $R$:
+\begin{equation}
+ dY_t^{(j)}=(\alpha-\beta Y_t^{(j)})dt+\sigma\sqrt{Y_t^{(j)}}dW_t^{(j)},\qquad X_k^{(j)}=Y_{t_k}^{(j)}+\varepsilon_k^{(j)},\quad j=1,\ldots,d.
+\end{equation}
+The joint transition and observation likelihood factorize. In particular,
+\begin{equation}
+ h_d(\tau,\mathbf y;\mathbf x)=\prod_{j=1}^d h_1(\tau,y_j;x_j),\qquad \nabla_{\mathbf y}\log h_d=\bigl(\partial_{y_j}\log h_1\bigr)_{j=1}^d.
+\end{equation}
+We can therefore reuse the previously trained one-dimensional control coordinate by coordinate. This does not mean running $d$ separate particle filters: each particle is a vector, its log importance weight sums contributions from all coordinates, and resampling selects a single common ancestor for the entire vector. This is deliberately a factorized benchmark for joint particle filtering, not a study of coupled stochastic dynamics. Separate coordinate-wise filtering would be a different, computationally relevant baseline.
+
+The completed campaign varied $d\in\{1,2,3,5,10\}$, $R\in\{0.01,0.015625,0.0625,0.25,1\}$ and $N\in\{50,100,250,500\}$. For each configuration we used three independent simulated datasets and ten filtering seeds. With bootstrap, Lamperti and lognormal proposals, this yields $5\times5\times4\times3\times10\times3=9{,}000$ filtering runs. The network trained at each $R$ with training seed 42 was reused in this campaign; robustness to training seed was studied separately in the one-dimensional experiments.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_27.png}
+\caption{Monte Carlo error and normalized ESS against dimension at $R=0.01$, $N=500$. Exact research-notebook figure.}\label{fig:nb-d-ess}
+\end{figure}
+
+\subsection{How Monte Carlo accuracy changes with dimension}
+Figure~\ref{fig:dimension} contrasts the particle-count effect at $R=0.01$ in dimensions 1 and 10. In one dimension, increasing $N$ makes all methods accurate and reduces the absolute gap. In dimension 10, the bootstrap error remains much larger even at $N=500$. The figure uses recorded campaign summaries, not hypothetical curves.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_30.png}
+\caption{Monte Carlo RMSE by particle count at $R=0.01$ in dimensions 1 and 10. Results from the 9,000-run campaign; exact figure from the research notebook.}\label{fig:dimension}
+\end{figure}
+
+
+\subsection{Observation noise and the size of the gain}
+Table~\ref{tab:multid} reports the completed dimension-10 comparison at $N=500$. The relative improvement is strongest when observations are precise and weakens as $R$ increases. This is not a universal monotonicity theorem; it describes the tested configurations.
+\begin{table}[htbp]\centering\small
+\caption{Dimension 10, $N=500$: mean Monte Carlo RMSE and relative reduction with CDT--Lamperti.}\label{tab:multid}
+\begin{tabular}{rrrrr}\toprule
+$R$ & Bootstrap & CDT--Lamperti & CDT--lognormal & Lamperti gain\\\midrule
+0.01 & 0.06698 & 0.01146 & 0.01150 & 82.9\%\\
+0.015625 & 0.06232 & 0.01579 & 0.01532 & 74.7\%\\
+0.0625 & 0.05853 & 0.03195 & 0.03320 & 45.4\%\\
+0.25 & 0.05731 & 0.04497 & 0.04491 & 21.5\%\\
+1 & 0.04306 & 0.04091 & 0.03843 & 5.0\%\\
+\bottomrule\end{tabular}\end{table}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_33.png}
+\caption{Monte Carlo RMSE and normalized ESS at dimension 10 and $N=500$ as the observation-noise variance changes. Exact research-notebook figure.}\label{fig:nb-d10-r}
+\end{figure}
+
+\subsection{Weight degeneracy and effective sample size}
+The normalized ESS measures concentration of the importance weights, not the accuracy of a particular filtering estimate. Table~\ref{tab:ess} shows that at $R=0.01$, $N=500$, the bootstrap nESS decreases substantially as the dimension grows. The guided proposals also deteriorate with dimension, but more slowly in this experiment. A particle filter may therefore have many nominal particles while only a small effective fraction carries weight.
+\begin{table}[htbp]\centering\small
+\caption{Normalized ESS by dimension, $R=0.01$, $N=500$.}\label{tab:ess}
+\begin{tabular}{rrrr}\toprule
+$d$ & Bootstrap & CDT--Lamperti & CDT--lognormal\\\midrule
+1 & 0.531 & 0.709 & 0.703\\
+2 & 0.330 & 0.617 & 0.615\\
+3 & 0.235 & 0.570 & 0.561\\
+5 & 0.119 & 0.447 & 0.438\\
+10 & 0.060 & 0.257 & 0.245\\
+\bottomrule\end{tabular}\end{table}
+
+\subsection{Filtering the latent state and computational expense}
+At $d=10$, $R=0.01$, $N=500$, the RMSE against the simulated latent state was 0.10219 for bootstrap, 0.08134 for CDT--Lamperti and 0.08110 for CDT--lognormal. Unlike the one-dimensional setting, weight degeneracy is now severe enough that the guided proposals also improve the state estimate in this particular benchmark. The Monte Carlo RMSE is a separate quantity, and both are reported to avoid confusing statistical uncertainty with particle approximation error.
+
+The gain is not free. At the same configuration the mean runtime was approximately 0.00566 seconds for bootstrap, 6.77 seconds for CDT--Lamperti and 6.81 seconds for CDT--lognormal. These are measured online runtimes for the implementations used, not hardware-independent complexity estimates; offline network training is excluded. At fixed particle count, guidance is much more statistically efficient in the difficult regime. At fixed wall-clock budget, its superiority has not been established. In particular, a larger bootstrap particle count might be competitive, and a fully factorized coordinate-wise filter is another relevant baseline.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\textwidth]{figures/notebook_cell_36.png}
+\caption{Measured online filtering runtime as a function of dimension at $R=0.01$, $N=500$, on a logarithmic scale. Exact research-notebook figure; neural training cost excluded.}\label{fig:nb-cost}
+\end{figure}
+
+\section{Numerical Checks and Interpretation}\label{sec:checks}
+The grid-reference study tested grid resolutions of 251, 501 and 1,001 points and upper bounds up to 16 on representative datasets. The reported filtering means and log marginal likelihoods were stable to the displayed precision. An apparently large maximum transition-mass error originated mainly from transitions starting at the artificial upper boundary; the predictive-mass diagnostic on the examined datasets was close to floating-point precision. These checks support the reference computations on the tested configurations but do not prove uniform accuracy for every possible state and observation.
+
+We also compared particle likelihood estimates with the grid reference. Since $\mathbb E[\log\widehat Z]\neq\log\mathbb E[\widehat Z]$ in general, we used a stable log-mean-exp of the likelihood estimates for this diagnostic rather than treating the mean log-likelihood as unbiased. With ten filtering seeds per dataset, these checks are informative but noisy. In high dimension, the large conditional variances of estimated log-likelihoods, especially for bootstrap at small $R$, further limit precision of such comparisons.
+
+\section{Discussion and Conclusion}
+Our numerical experiments tell a consistent story. In one dimension, the bootstrap filter is simple, fast and often sufficiently accurate when the number of particles is moderate. Doob guidance makes particle propagation more responsive to the upcoming observation and can improve ESS and Monte Carlo accuracy, but the practical advantage is not always visible in state RMSE. Numerical evaluation of the control is expensive, which motivates learning a reusable approximation with two jointly trained networks. Their roles, stochastic terminal loss and independent numerical validation are important parts of the implementation, not claims of a new learning theory.
+
+The multidimensional factorized experiment makes the trade-off clearer. With precise observations, a global bootstrap particle must simultaneously match several observation coordinates and its weights become concentrated. Reusing the one-dimensional neural control coordinate-wise reduces this effect and substantially improves the accuracy of the joint particle filter in the configurations examined. The benefit is much smaller when observation noise is high. However, the online runtime of the guided implementation is far greater, and the comparison is not an equal-compute benchmark.
+
+This is a project reproducing, adapting and evaluating existing techniques on simulated CIR data. It does not establish a new Doob-transform theorem, an optimal neural architecture, a generally superior computational method or performance for coupled multidimensional models. The main contribution is a reproducible implementation and a set of experiments that clarify when observation-guided proposals help, what they cost and why the choice of evaluation metric matters.
+
+\begin{thebibliography}{9}
+\bibitem{cdt} \emph{Computational Doob's $h$-transforms for Online Filtering of Discretely Observed Diffusions}. arXiv:2206.03369. \url{https://arxiv.org/abs/2206.03369}.
+\bibitem{elerian} O. Elerian, S. Chib, and N. Shephard (2001). Likelihood inference for discretely observed nonlinear diffusions. \emph{Econometrica}, 69(4), 959--993.
+\bibitem{smc} N. Chopin and O. Papaspiliopoulos (2020). \emph{An Introduction to Sequential Monte Carlo}. Springer.
+\bibitem{particles} \emph{particles: Sequential Monte Carlo in Python}. \url{https://github.com/nchopin/particles}.
+\end{thebibliography}
+\end{document}

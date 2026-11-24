@@ -1,0 +1,37 @@
+{
+  "data_file": "results/multi_r_filter_intermediate/cir_multi_r_data.csv",
+  "results_root": "results",
+  "output_dir": "results/training_seed_robustness",
+  "R_values": [
+    "0.01",
+    "0.0625",
+    "1"
+  ],
+  "data_seeds": [
+    42,
+    43,
+    44
+  ],
+  "training_seeds": [
+    42,
+    43,
+    44
+  ],
+  "particle_counts": [
+    100,
+    500
+  ],
+  "filter_seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009
+  ],
+  "substeps": 20
+}

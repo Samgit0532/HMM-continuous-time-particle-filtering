@@ -1,0 +1,37 @@
+{
+  "data_seeds": [
+    42,
+    43,
+    44
+  ],
+  "R": "1",
+  "training_seed": 42,
+  "particle_counts": [
+    50,
+    100,
+    250,
+    500
+  ],
+  "filter_seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009
+  ],
+  "substeps": 20,
+  "upper": 12.0,
+  "grids": [
+    251,
+    501,
+    1001
+  ],
+  "data_file": "results/multi_r_filter_intermediate/cir_multi_r_data.csv",
+  "checkpoint": "results/cdt_multi_r_2000/models/R_1_extreme_0.3_seed_42",
+  "output_dir": "results/mc_ref_multi_R1"
+}

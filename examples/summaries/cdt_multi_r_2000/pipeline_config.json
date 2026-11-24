@@ -1,0 +1,45 @@
+{
+  "cir": {
+    "alpha": 0.5,
+    "beta": 0.2,
+    "sigma": 0.22360679774997896
+  },
+  "R_values": [
+    1.0,
+    0.25,
+    0.0625,
+    0.015625,
+    0.01
+  ],
+  "extreme_fractions": [
+    0.3
+  ],
+  "training_seeds": [
+    42,
+    43,
+    44
+  ],
+  "test_seeds": [
+    2027,
+    2028,
+    2029
+  ],
+  "steps": 2000,
+  "batch_size": 1000,
+  "n_observations": 10,
+  "horizon": 0.2,
+  "n_time_steps": 20,
+  "learning_rate": 0.001,
+  "validation_points": 40,
+  "test_points": 200,
+  "extreme_sigma": 3.0,
+  "output_dir": "results/cdt_multi_r_2000",
+  "reuse_checkpoints": true,
+  "run_training": true,
+  "run_validation": true,
+  "run_filtering": false,
+  "filter_experiment_ids": [],
+  "filter_N": 500,
+  "filter_seed": 123,
+  "filter_substeps": 20
+}

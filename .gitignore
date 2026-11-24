@@ -42,12 +42,6 @@ dist/
 .coverage
 htmlcov/
 
-# Trained models
-checkpoints/
-*.pt
-*.pth
-*.ckpt
-
 # Temporary files
 *.tmp
 *.bak

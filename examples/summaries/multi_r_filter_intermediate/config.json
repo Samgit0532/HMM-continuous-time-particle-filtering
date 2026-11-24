@@ -1,0 +1,33 @@
+{
+  "r_values": [
+    1.0,
+    0.25,
+    0.0625,
+    0.015625,
+    0.01
+  ],
+  "data_seeds": [
+    42,
+    43,
+    44
+  ],
+  "training_seeds": [
+    42,
+    43,
+    44
+  ],
+  "filter_seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004
+  ],
+  "N": 500,
+  "substeps": 20,
+  "methods": [
+    "lamperti",
+    "lognormal"
+  ],
+  "checkpoint_root": "results/cdt_multi_r_2000/models"
+}

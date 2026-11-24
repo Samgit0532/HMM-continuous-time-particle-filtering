@@ -1,0 +1,7 @@
+{
+  "control_rmse": 0.7404746549047965,
+  "control_mae": 0.5701692087478716,
+  "zero_control_rmse": 7.1596876458370815,
+  "control_bias": -0.5175286415947842,
+  "relative_rmse_to_zero": 0.10342275969753191
+}

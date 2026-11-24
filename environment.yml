@@ -36,6 +36,7 @@ dependencies:
   # Testing
   - pytest
 
-  # Particle filtering
+  # Particle filtering and neural guidance
   - pip:
       - particles
+      - "tensorflow>=2.18,<2.21"

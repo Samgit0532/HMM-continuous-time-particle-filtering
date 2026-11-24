@@ -1,218 +1,370 @@
-# Continuous-Time Particle Filtering
+# Particle filtering for the CIR diffusion: Bootstrap and neural Doob guidance
 
-This project studies particle filtering for nonlinear financial diffusions. The goal is to implement an observation-guided continuous-time particle filter based on Doob's h-transform (Paper 1), and compare it with a standard Bootstrap Particle Filter on the same simulated financial data (Paper 2).
+A reproducible numerical study of observation-guided particle filtering for discretely observed Cox–Ingersoll–Ross (CIR) diffusions. We compare the Bootstrap Particle Filter with two neural guided proposals (Lamperti and lognormal), validate the learned guidance against a numerical reference, and investigate the roles of observation noise, particle count, and dimension.
 
-In particular, we investigate how **Gaussian observation-noise variance** affects filtering accuracy, particle degeneracy and computational cost. The reference papers are in [`papers/`](papers/).
+**Start here:** [`notebooks/01_CIR_Doob_Filtering.ipynb`](notebooks/01_CIR_Doob_Filtering.ipynb) presents the scientific argument, figures, and interpretations. This README documents the software, tests, reproducibility commands, and the distinction between compact examples and full experimental archives.
 
-## 1. Installation
+> **Scope.** This is a numerical reproduction and extension of established methods, not a new filtering theorem. The multidimensional experiment uses independent CIR coordinates and independent observations; it measures the difficulty of *joint* particle filtering, not filtering a coupled diffusion.
 
-Requirements: Git and Conda (Miniconda, Anaconda or Miniforge).
+## 1. Research question and model
+
+We study how the usefulness of observation-guided proposals changes when Gaussian observations become more informative, the number of particles changes, and the state dimension increases.
+
+For one CIR coordinate,
+
+\[
+ dY_t=(\alpha-\beta Y_t)\,dt+\sigma\sqrt{Y_t}\,dW_t,
+ \qquad X_k=Y_{t_k}+\varepsilon_k,\quad \varepsilon_k\sim\mathcal N(0,R).
+\]
+
+Our experiments typically use `alpha=0.5`, `beta=0.2`, `sigma=sqrt(0.05)`, `y0=1`, and observation spacing `0.2`. **R is a variance, not a standard deviation.** The CIR transition is available through a noncentral chi-squared law and is used for exact transition sampling and importance corrections.
+
+The Bootstrap filter proposes particles from the CIR transition, without conditioning the proposal on the next observation. For informative observations (small `R`) and especially in higher dimension, the importance weights can concentrate on relatively few particles.
+
+For a future observation `x` and remaining time `tau`, the continuous-time Doob construction uses
+
+\[
+ h(\tau,y;x)=\int g_R(x\mid z)p^{\mathrm{CIR}}_\tau(z\mid y)\,dz,
+ \qquad b^h=b+\sigma^2 y\,\partial_y\log h.
+\]
+
+Numerical evaluation of this control can be expensive when repeated for many particles and time steps. Our neural approximation learns a control function for **fixed CIR parameters, observation spacing, and a fixed value of R**, with inputs depending on the state, remaining time, and observation. **Separate checkpoints are trained for each R**. We use two networks and a terminal-loss formulation; the learned control is independently compared with numerical Doob guidance. Two proposal discretizations are evaluated: Lamperti and lognormal. Their importance weights include proposal-to-target density corrections.
+
+In dimension `d`, we use independent CIR coordinates. Because the model and observation likelihood factorize, the one-dimensional guidance can be applied coordinate-wise, while particles are **resampled as whole vectors with joint weights**. The factorization also provides independent one-dimensional grid-filtering references for the coordinates.
+
+## 2. Main results and interpretation
+
+The principal large experiment contains **9,000 filtering runs**: `d = 1, 2, 3, 5, 10`, `R = 0.01, 0.015625, 0.0625, 0.25, 1`, `N = 50, 100, 250, 500`, three data seeds, ten filter seeds, and three methods. The full run-level data and aggregated tables are included in the compact notebook assets.
+
+At `R=0.01`, `N=500`, mean Monte Carlo RMSE (against the numerical filtering-mean reference) was:
+
+| Dimension | Bootstrap | CDT Lamperti | CDT lognormal |
+|---:|---:|---:|---:|
+| 1 | 0.004813 | 0.004315 | 0.004297 |
+| 2 | 0.009717 | 0.004980 | 0.005175 |
+| 3 | 0.012299 | 0.005422 | 0.005517 |
+| 5 | 0.023447 | 0.007077 | 0.007229 |
+| 10 | 0.066984 | 0.011455 | 0.011501 |
+
+The gap grows substantially with dimension in this low-noise regime. At `d=10, N=500`, Lamperti reduces mean Monte Carlo RMSE by about **83%** relative to Bootstrap at equal particle count. At `R=1`, the corresponding reduction is much smaller (about **5%**). These are empirical comparisons for the specified independent-coordinate model, not universal performance guarantees.
+
+**ESS is not filtering accuracy.** We separately report normalized ESS, RMSE against the latent trajectory, RMSE against the numerical filtering mean, variance of estimated log-likelihood, and runtime. The neural guided filters have substantial computational overhead; better accuracy per particle does **not** establish better accuracy per second. Runtime comparisons are implementation- and hardware-dependent.
+
+## 3. Installation and first run
+
+Requirements: Conda (or Miniforge), Git, and a Python/Jupyter-capable environment. Run commands from the repository root.
 
 ```bash
-git clone https://github.com/Samgit0532/HMM-continuous-time-particle-filtering.git
-cd HMM-continuous-time-particle-filtering
 ./setup_env.sh
 conda activate hmm
+python -m pytest tests/ -q
+jupyter notebook notebooks/01_CIR_Doob_Filtering.ipynb
 ```
 
-The shared environment is specified in [`environment.yml`](environment.yml) and includes `particles`, scientific Python libraries and Jupyter. Select the **Python (HMM)** kernel in notebooks.
+`environment.yml` is the dependency specification. The notebook uses `examples/` for its precomputed data, trained demonstration networks, and compact experimental outputs. The complete `results/` directory is **not** needed to read the notebook and reproduce its saved figures.
 
-## 2. Project progress
+If `ModuleNotFoundError: No module named 'scripts'` occurs, start Jupyter from the repository root and ensure the notebook's initial setup cell adds that root to `sys.path` before importing `scripts`.
 
-| Component | Description | Status |
-|---|---|---|
-| Environment setup | Shared Conda environment, scientific dependencies and `particles` | Completed |
-| Bootstrap Particle Filter | Reusable Bootstrap PF, estimates, ESS and runtime | Completed |
-| Linear Gaussian validation | Compare against Kalman; 10 Monte Carlo runs for multiple particle counts | Completed |
-| Financial diffusion model | CIR diffusion, exact transition simulation, discrete Gaussian-noisy observations | Implemented |
-| CIR Bootstrap experiments | Save datasets locally; filter a fixed trajectory; visualize estimates and ESS | Implemented; further numerical validation ongoing |
-| Guided continuous-time filter | Study Paper 1 and implement observation-guided filtering | **Next** |
-| Filter comparison | Same datasets; compare RMSE, ESS, runtime and Monte Carlo variability across observation-noise levels | **After guided filter** |
+## 4. Repository map
 
-### Linear Gaussian benchmark
+| Path | Responsibility |
+|---|---|
+| `scripts/models/financial_diffusion.py` | CIR trajectory simulation and financial diffusion utilities |
+| `scripts/models/cir_model.py` | CIR state-space model and observation model used by particle filters |
+| `scripts/models/linear_gaussian.py` | Linear-Gaussian benchmark for checking Bootstrap against Kalman filtering |
+| `scripts/filters/bootstrap.py` | Bootstrap particle-filter implementation |
+| `scripts/filters/guided.py` | One-dimensional observation-guided proposals and importance corrections |
+| `scripts/filters/cir_multidim.py` | Joint particle filtering for independent CIR coordinates |
+| `scripts/guidance/base.py` | Guidance interface |
+| `scripts/guidance/cir_numerical.py` | Original numerical Doob guidance |
+| `scripts/guidance/cir_numerical_fast.py` | Accelerated numerical Doob guidance |
+| `scripts/guidance/cir_neural.py` | Neural models and control representation |
+| `scripts/guidance/cir_neural_adapter.py` | Adapter from saved neural weights to filtering proposals |
+| `scripts/training/cir_training_data.py` | Structured training batches and observation sampling |
+| `scripts/training/cdt_loss.py` | Terminal-loss training objective |
+| `scripts/training/train_cir_cdt.py` | Single neural training run |
+| `scripts/evaluation/control_metrics.py` | Independent numerical control validation |
+| `scripts/evaluation/filter_metrics.py` | Filtering comparison metrics |
+| `scripts/evaluation/cir_grid_reference.py` | Deterministic one-dimensional CIR filtering reference |
+| `scripts/evaluation/monte_carlo_reference_metrics.py` | Errors relative to reference filtering means |
+| `scripts/evaluation/model_loading.py` | Load saved neural checkpoints |
+| `scripts/experiments/` | Command-line experiments, campaigns, and aggregation |
+| `tests/` | Unit, numerical, integration, and regression checks |
+| `notebooks/` | Narrative research notebook; not the source of expensive computations |
+| `examples/` | Small, Git-trackable demonstration data, checkpoints, and summaries |
+| `data/` | Locally generated raw datasets (ignored by Git) |
+| `results/` | Locally generated experimental outputs (ignored by Git) |
+| `report/`, `papers/` | Report and scientific references |
 
-The Bootstrap Filter was validated against the exact Kalman filter using the same 100-observation dataset, with 10 independent filtering runs per particle count.
+## 5. What the tests check
 
-| Particles (N) | Mean RMSE vs Kalman | Standard deviation | Mean ESS/N |
-|---:|---:|---:|---:|
-| 100 | 0.04020 | 0.00514 | 0.745 |
-| 500 | 0.01914 | 0.00334 | 0.744 |
-| 1000 | 0.01467 | 0.00332 | 0.742 |
-| 5000 | 0.00620 | 0.00123 | 0.742 |
-
-These recorded benchmark results show decreasing approximation error with increasing particle count.
-
-## 3. Repository structure
-
-```text
-HMM-continuous-time-particle-filtering/
-├── papers/                        # Reference articles
-├── report/                        # LaTeX report (main.tex, main.pdf)
-├── scripts/
-│   ├── models/
-│   │   ├── linear_gaussian.py      # Linear Gaussian benchmark
-│   │   ├── financial_diffusion.py  # CIR trajectory generation
-│   │   └── cir_model.py           # CIR state-space model for particles
-│   ├── filters/
-│   │   └── bootstrap.py           # Reusable Bootstrap Particle Filter
-│   ├── experiments/
-│   │   ├── cir_data.py            # Generate/load CSV datasets
-│   │   ├── cir_filtering.py       # Apply Bootstrap PF to one CIR dataset
-│   │   ├── cir_plotting.py        # Latent state, observations, estimate, ESS
-│   │   └── run_cir_bootstrap.py   # CLI for a selected saved experiment
-│   └── utils/                     # Metrics and plotting helpers
-├── tests/
-│   ├── test_cir.py
-│   ├── test_bootstrap.py
-│   ├── test_cir_pipeline.py
-│   └── validation/
-│       ├── validate_bootstrap.py
-│       ├── monte_carlo_validation.py
-│       └── monte_carlo_cir.py
-├── data/                          # Local generated CSV (ignored by Git)
-├── results/                       # Local figures/results (ignored by Git)
-├── environment.yml
-├── setup_env.sh
-└── README.md
-```
-
-## 4. Quick-start commands
-
-Run all commands **from the repository root**, with `conda activate hmm`.
-
-### A. Run automated tests
+Run the entire suite:
 
 ```bash
-python -m pytest tests/
+python -m pytest tests/ -v
 ```
 
-### B. Reproduce the linear Gaussian Bootstrap validation
+The repository contains **25 files named `test_*.py`** in the inspected version. They cover distinct concerns; passing tests is evidence of implementation consistency, not a proof of mathematical correctness.
 
-```bash
-python -m tests.validation.validate_bootstrap
-python -m tests.validation.monte_carlo_validation
-```
+| Test file(s) | Main check |
+|---|---|
+| `test_bootstrap.py`, `test_cir.py`, `test_cir_pipeline.py` | Basic filtering, CIR transition/model behavior, and CIR data-to-filter integration |
+| `test_cdt_loss.py`, `test_structured_cdt.py`, `test_extreme_batches.py` | Training objective, structured batches, and extreme-observation sampling |
+| `test_neural_adapter.py`, `test_evaluation_refactor.py` | Loading/using learned controls and evaluation interfaces |
+| `test_cir_numerical_guidance.py`, `test_cir_numerical_fast.py`, `test_numerical_backend.py`, `test_numerical_pipeline_config.py` | Numerical guidance implementations, backends, and configuration |
+| `test_guided_loglik.py`, `test_guided_importance_audit.py` | Guided importance weights and likelihood-related calculations |
+| `test_cir_monte_carlo.py`, `test_cir_multi_trajectory.py`, `test_multi_r_aggregation.py` | Monte Carlo orchestration and aggregation across data/R |
+| `test_cir_grid_reference.py`, `test_grid_mass_diagnostic.py`, `test_grid_predictive_mass.py` | Grid filtering, transition-mass diagnostics, and predictive-mass checks |
+| `test_monte_carlo_reference_metrics.py`, `test_mc_multidataset_aggregation.py` | Reference-mean error metrics and multi-dataset aggregation |
+| `test_cir_multidim.py`, `test_cir_multidim_campaign.py`, `test_cir_multidim_nonregression.py` | Joint filtering, multidimensional campaign logic, and 1D guided-filter non-regression |
 
-### C. Generate CIR trajectories and noisy observations
+The separate `tests/validation/` scripts provide historical numerical benchmarks, including comparisons against Kalman filtering for a linear-Gaussian model. They are validation programs, not necessarily pytest tests.
+
+## 6. Reproducing experiments: from quick checks to full campaigns
+
+**Reproducibility after repository cleanup.** Commands using `examples/data/` and `examples/checkpoints/` work with the bundled demonstration assets. Some older scripts (`run_cir_bootstrap.py`, `run_cir_neural.py`) do **not** expose a `--data-file` argument and still read `data/cir_experiments.csv`; section 6.2 explains how to prepare that local file. Full multi-R, training-seed and multidimensional campaigns may need the historical 15-checkpoint collection and archived outputs restored into `results/`. Do not assume that the five example checkpoints replace all historical artifacts.
+
+All commands below assume `conda activate hmm` and the repository root as working directory. **Commands marked expensive are optional.** They generate new files under `results/`; they are not required for reading the notebook. To inspect a script's current options, use `python -m <module> --help` where the script provides a CLI.
+
+### 6.1 Generate CIR data
 
 ```bash
 python -m scripts.experiments.cir_data
 ```
 
-This creates **`data/cir_experiments.csv`**, containing all combinations of the default simulation seeds `(42, 43, 44)` and observation-noise variances `(0.01, 0.1, 0.5)` — **9 experiments**.
+Default generation creates `data/cir_experiments.csv` with seeds 42–44 and observation variances 0.01, 0.1, and 0.5. This default dataset **does not contain every R used in later campaigns**. For a custom dataset, call `make_dataset` from Python or use the multi-R filtering script, which creates its own multi-R data file. Avoid silently replacing the default CSV with an incompatible dataset.
 
-Each experiment contains the fine-grid latent CIR trajectory, discrete noisy observations, observation noise, time stamps and model parameters. Rows without an observation have a blank observation field. `experiment_id` identifies a dataset (e.g. `seed_42_R_0.01`).
-
-**Important:** generating the dataset writes/overwrites the target CSV. Filtering an existing dataset does **not** regenerate it.
-
-### D. Generate a larger CSV with custom parameters
-
-The data-generation module currently exposes Python function parameters, **not command-line flags**. To generate a larger dataset, run this from the repository root:
+### 6.2 Run the Bootstrap filter
 
 ```bash
-python - <<'PY'
-from scripts.experiments.cir_data import make_dataset
+# This legacy CLI reads data/cir_experiments.csv and has no --data-file option.
+# First generate its local dataset (section 6.1), or copy the bundled demo data:
+mkdir -p data
+cp examples/data/cir_experiments.csv data/cir_experiments.csv
 
-make_dataset(
-    seeds=range(100, 110),
-    noise_variances=(0.001, 0.01, 0.1, 0.5, 1.0),
-    output='data/cir_experiments.csv',
-    alpha=0.5,
-    beta=0.2,
-    sigma=0.05**0.5,
-    y0=1.0,
-    T=20.0,
-    dt=0.01,
-    observation_dt=0.2,
-)
-PY
-```
-
-This example produces **50 experiments** (10 seeds × 5 noise variances), with the full fine-grid trajectories in one CSV. A large number of trajectories or a very small `dt` can produce a large file.
-
-To change the model, edit `alpha`, `beta`, `sigma`, `y0`, `T`, `dt` or `observation_dt` in this call. `noise_variances` contains **variances** (not standard deviations). The current generator requires `T/dt` and `observation_dt/dt` to be integers, and `T` to be a multiple of `observation_dt`.
-
-The latent trajectory is identical for the same simulation seed when only the observation-noise variance changes. The observation-noise draws use a separate random stream.
-
-### E. Run and visualize the Bootstrap Filter on one saved trajectory
-
-```bash
 python -m scripts.experiments.run_cir_bootstrap \
-  --experiment-id seed_42_R_0.01 \
-  --N 1000 \
-  --filter-seed 123
+  --experiment-id seed_42_R_0.01 --N 500 --filter-seed 123 --no-show
 ```
 
-The command reads the existing CSV, runs the filter and displays/saves a plot with the true CIR trajectory, noisy observations, filtered mean and ESS. The plot is saved under `results/`.
+This loads a saved dataset and computes state estimates and particle diagnostics. Use `--repetitions 10` to repeat the filter with different random seeds on the same observations. A different **data seed** creates a different latent/observation realization; a different **filter seed** only changes particle-filter randomness.
 
-Choose any existing `experiment_id` in the CSV. Change `--N` to vary the particle count and `--filter-seed` to control the filter's randomness. To save without opening a plot window, add `--no-show`.
-
-### F. Repeat filtering on the **same** trajectory
-
-For a quick set of reruns with successive filter seeds:
+### 6.3 Train a single CDT model (optional; moderate cost)
 
 ```bash
-python -m scripts.experiments.run_cir_bootstrap \
-  --experiment-id seed_42_R_0.01 \
-  --N 1000 \
-  --filter-seed 123 \
-  --repetitions 10 \
-  --no-show
+python -m scripts.training.train_cir_cdt \
+  --R 0.01 --steps 2000 --seed 42 \
+  --batch-size 1000 --n-observations 10 \
+  --extreme-fraction 0.3 \
+  --output results/cdt_example
 ```
 
-For the dedicated Monte Carlo validation, which prints individual results and RMSE mean/standard deviation:
+A checkpoint includes `config.json`, `n0.weights.h5`, and `n.weights.h5` (plus training metrics). It is specific to its training parameters, including `R`, CIR coefficients, and observation horizon. The two neural networks are trained together from a terminal-loss objective; they are **not** trained on numerical Doob-control labels. Numerical guidance is used as an independent validation reference.
+
+### 6.4 Reproduce the multi-R training and control validation (expensive)
 
 ```bash
-python -m tests.validation.monte_carlo_cir \
+python -m scripts.experiments.run_multi_r_training
+```
+
+The script's configuration covers five `R` values, three independent training seeds (42, 43, 44), 2,000 steps per training, and extreme-observation fraction 0.3. It stores results under `results/cdt_multi_r_2000/`, including the **15 complete trained checkpoint pairs**. It checks compatible saved checkpoints for reuse; it does not automatically continue training weights from the preceding seed. This campaign is separate from the filter-seed Monte Carlo experiments.
+
+The more general `scripts.experiments.cdt_pipeline` also supports sweeps over extreme fractions and validation settings via its `CONFIG` dictionary; inspect and edit that configuration before launching because its defaults describe a different experiment.
+
+### 6.5 Run neural guided filtering on one trajectory
+
+```bash
+# This legacy CLI also uses the local default dataset path.
+# Prepare data/cir_experiments.csv as in section 6.2.
+python -m scripts.experiments.run_cir_neural \
+  --checkpoint examples/checkpoints/R_0.01_seed_42 \
+  --experiment-id seed_42_R_0.01 --N 100 \
+  --filter-seed 1000 --substeps 20 --method both
+```
+
+This compares Lamperti and lognormal proposals using an already trained checkpoint. No training is performed. The older `run_cir_guided.py` demonstrates simpler non-neural guidance (`constant`/`proxy`); it is not the final neural CDT experiment.
+
+### 6.6 Numerical Doob guidance and its cost
+
+```bash
+python -m scripts.experiments.cir_monte_carlo \
+  --checkpoint examples/checkpoints/R_0.01_seed_42 \
+  --data-file examples/data/cir_experiments.csv \
   --experiment-id seed_42_R_0.01 \
-  --N 1000 \
-  --repetitions 10
+  --N 10 --substeps 2 --filter-seeds 1000 1001 \
+  --numerical-methods lamperti --numerical-backend fast \
+  --output-dir results/numerical_demo
 ```
 
-These reruns **reuse the same saved observations**; only the filtering random seed changes. To evaluate variability from the data-generating process as well, repeat the analysis across several simulation seeds.
+The numerical backends are `original` and `fast`. Numerical Doob guidance is useful as a methodological comparison but can be dramatically slower than the neural proposals. **Do not include numerical guidance in large campaigns by default.** This command is deliberately tiny; increasing `N` and substeps can be expensive.
 
-### G. Inspect the saved dataset from Python
+### 6.7 Main one-dimensional multi-R filtering campaign
 
-```python
-from scripts.experiments.cir_data import load_experiment
-from scripts.experiments.cir_plotting import plot_experiment
-
-frame = load_experiment('seed_42_R_0.01')
-plot_experiment(frame)  # true latent trajectory and noisy observations
+```bash
+python -m scripts.experiments.run_multi_r_filtering --smoke
 ```
 
-## 5. Mathematical model and evaluation
+The smoke mode verifies that the five-R pipeline runs. **This is a full-archive workflow, not a fresh-clone command**: it expects the historical checkpoints in `results/cdt_multi_r_2000/models/` and generates its own multi-R data. Use the included summaries to inspect results without running it. The complete default campaign is:
 
-The simulated financial diffusion is the Cox–Ingersoll–Ross (CIR) model:
+```bash
+python -m scripts.experiments.run_multi_r_filtering
+```
 
-$$
-dY_t = (\alpha - \beta Y_t)\,dt + \sigma\sqrt{Y_t}\,dW_t
-$$
+It uses existing `results/cdt_multi_r_2000/models/` checkpoints, three data seeds, three training seeds, and repeated filter seeds. The script avoids repeating Bootstrap unnecessarily across neural training seeds. Its outputs include raw per-job results, dataset/network summaries, and aggregate comparisons. The large campaign is **not** required for notebook execution.
 
-We observe it only at discrete times, with additive Gaussian noise:
+### 6.8 Deterministic grid filtering reference
 
-$$
-X_k = Y_{t_k} + \varepsilon_k,
-\qquad \varepsilon_k \sim \mathcal{N}(0,R)
-$$
+```bash
+python -m scripts.experiments.run_cir_grid_reference \
+  --data-file examples/data/cir_experiments.csv \
+  --experiment-id seed_42_R_0.01 \
+  --upper 12 --grids 251 501 1001 \
+  --output-dir results/grid_reference_demo
+```
 
-The default initial state is known and fixed at `y0=1`. The implementation simulates the CIR transition exactly at each grid step (rather than using Euler–Maruyama). The Feller condition for strict positivity when starting from a positive state is `2*alpha >= sigma**2`; fixing `y0=1` alone is not that condition.
+This computes the filtering mean using one-dimensional numerical quadrature and the CIR transition density. It is **not** the expensive numerical Doob-guided particle filter. It outputs reference means and grid convergence diagnostics. The largest *columnwise* transition-mass error can be driven by grid-boundary states; also inspect predictive mass loss and stability when changing the upper bound. Grid convergence alone does not guarantee correctness if the diagnostic is calculated after normalization.
 
-For each filtering run, we record the root mean squared error (RMSE) of the filtered estimates against the latent states at observation times, the effective sample size (ESS), and runtime. A larger ESS does not necessarily imply a smaller RMSE.
+For a boundary-mass diagnostic (the transition kernel itself does not require an observation CSV):
 
-**Reproducibility:** the simulation seed determines the generated dataset; the filter seed controls Monte Carlo randomness inside the filter. Keep both when reporting results. Compare filters on identical observations and report variability over repeated runs.
+```bash
+python -m scripts.experiments.diagnose_cir_grid_mass
+```
 
-## 6. Next steps
+### 6.9 Monte Carlo error relative to the filtering reference
 
-1. **Implement the guided continuous-time particle filter** from Paper 1 (Doob's h-transform / observation-guided proposal), including the required importance-weight correction.
-2. **Validate the new filter** with targeted tests and controlled examples.
-3. **Compare Bootstrap vs guided filtering** on identical saved CIR datasets. Vary observation-noise variance `R`, particle count `N` and random seeds; report RMSE, ESS, runtime, and variability (e.g. 10 independent runs). Use plots to explain the results.
-4. **Extend the experiments** to additional financial models or real data from Paper 2 if time permits, clearly separating simulated-data evaluation from real-data analysis.
+```bash
+python -m scripts.experiments.run_cir_mc_reference \
+  --data-file examples/data/cir_experiments.csv \
+  --experiment-id seed_42_R_0.01 \
+  --checkpoint examples/checkpoints/R_0.01_seed_42 \
+  --reference-csv results/grid_reference_demo/reference_means.csv \
+  --particle-counts 50 100 --filter-seeds 1000 1001 \
+  --substeps 20 --output-dir results/mc_reference_demo
+```
 
-## 7. Report and references
+This distinguishes **state RMSE** against the simulated latent trajectory from **Monte Carlo RMSE** against an approximation of the filtering mean. The latter isolates numerical filtering error more directly, conditional on the quality of the grid reference.
 
-The research report is in [`report/main.pdf`](report/main.pdf), with editable LaTeX source in [`report/main.tex`](report/main.tex).
+For several datasets (ensure the data file contains the requested `R` and data seeds):
 
-- [Paper 1 — Continuous-time filtering](https://arxiv.org/abs/2206.03369)
-- [Paper 2 — Elerian, Chib & Shephard (2001), *Likelihood Inference for Discretely Observed Nonlinear Diffusions*](https://ora.ox.ac.uk/objects/uuid:32366322-5b0e-4f38-b18b-89c11fd44265)
-- [Nicolas Chopin's `particles` library](https://github.com/nchopin/particles)
+```bash
+python -m scripts.experiments.run_cir_mc_multidataset \
+  --R 0.01 --data-seeds 42 43 44 \
+  --data-file examples/data/cir_experiments.csv \
+  --checkpoint examples/checkpoints/R_0.01_seed_42 \
+  --particle-counts 50 100 250 500 \
+  --filter-seeds 1000 1001 1002 \
+  --output-dir results/mc_reference_multidataset_demo
+```
+
+### 6.10 Training-seed robustness and likelihood audit
+
+These use previous results, so they should run **after** the corresponding campaigns, or be replaced by reading the included `examples/summaries/` files.
+
+```bash
+python -m scripts.experiments.run_training_seed_robustness \
+  --output-dir results/training_seed_robustness
+```
+
+This requires the historical three-seed checkpoint collection and earlier reference results under `results/`; it is **not runnable from the compact examples alone**. This compares checkpoints from independently trained networks (seeds 42, 43, 44) on matched datasets and filtering seeds. It may run additional neural filtering if results are missing.
+
+```bash
+python -m scripts.experiments.audit_likelihood_consistency \
+  --results-root results --output-dir results/likelihood_audit
+```
+
+After cleanup, the original campaign folders are absent from `results/`. Restore them from the research archive before running this audit, or inspect `examples/summaries/likelihood_audit/`. The likelihood audit compares particle-based estimates with grid reference values. The logarithm of an average likelihood estimate is not the same as the average log-likelihood; the audit accounts for this distinction. A small number of filter seeds gives noisy likelihood comparisons.
+
+### 6.11 Multidimensional CIR filtering (main experiment)
+
+Quick integration check (requires the historical checkpoint directory in `results/cdt_multi_r_2000/models/`; the CLI does not automatically use `examples/checkpoints/`):
+
+```bash
+python -m pytest tests/test_cir_multidim.py \
+  tests/test_cir_multidim_campaign.py \
+  tests/test_cir_multidim_nonregression.py -q
+python -m scripts.experiments.run_cir_multidim_campaign --smoke
+```
+
+Intermediate design:
+
+```bash
+python -m scripts.experiments.run_cir_multidim_campaign --intermediate
+```
+
+**Complete design (9,000 filter runs; expensive):**
+
+```bash
+python -m scripts.experiments.run_cir_multidim_campaign \
+  --full --output-dir results/cir_multidim_final
+```
+
+The `--full` mode uses `d=1,2,3,5,10`, five `R` values, `N=50,100,250,500`, data seeds 42–44, and filter seeds 1000–1009. The network training seed is 42, with a separate checkpoint for each `R`. It requires checkpoints in `results/cdt_multi_r_2000/models/`; the five compact `examples/checkpoints/` are not automatically substituted by this script.
+
+The runner saves one JSON record per job under `jobs/`, references under `references/`, and finally `all_runs.csv`, `summary.csv`, and `config.json`. It resumes individual completed jobs if their JSON files remain. **Deleting `jobs/` removes that resumability**, even when the aggregate CSVs have been retained.
+
+To customize all five experimental axes:
+
+```bash
+python -m scripts.experiments.run_cir_multidim_campaign \
+  --custom --dimensions 1 2 5 --R-values 0.01 0.0625 \
+  --particle-counts 100 --data-seeds 42 \
+  --filter-seeds 1000 1001 \
+  --output-dir results/cir_multidim_custom
+```
+
+The full campaign is intentionally not run from the notebook. Its `summary.csv` and `all_runs.csv` are supplied in `examples/summaries/cir_multidim_final/` for plotting and alternative aggregation.
+
+## 7. Understanding the output metrics
+
+| Metric | Meaning | Important limitation |
+|---|---|---|
+| `mean_state_rmse` | Error against simulated latent states | Includes uncertainty from imperfect observations |
+| `mean_mc_rmse` | Error against numerical filtering-mean reference | Depends on reference quality and grid conventions |
+| `mean_normalized_ess` | Average effective sample size divided by `N` | Not a direct measure of filtering-mean accuracy |
+| `variance_log_likelihood` | Variability of estimated log-likelihood across runs | Must distinguish conditional variance at fixed data from pooled variance across different datasets |
+| `mean_runtime_s` | Measured per-filter runtime | Hardware, library, and implementation dependent; neural overhead is significant |
+
+When comparing filters, keep the **same observations**, the same `N`, and paired filtering seeds where appropriate. Do not interpret 30 filtering runs (three datasets times ten filter seeds) as 30 independent datasets. For uncertainty over the data-generating process, aggregate first by dataset and then across datasets.
+
+## 8. Notebook assets versus research outputs
+
+`examples/` is intentionally small and suitable for Git:
+
+- `examples/data/`: a demonstration CIR dataset;
+- `examples/checkpoints/`: **five pretrained neural checkpoint pairs**, one per `R`, all training seed 42, with configs and selected metrics;
+- `examples/summaries/`: compact CSVs from training, 1D filtering, likelihood audits, and the multidimensional campaign;
+- `examples/manifest.json`: file inventory and provenance for the selected assets.
+
+The five demonstration checkpoint pairs are sufficient to **load trained networks without retraining** for notebook examples. They are not a complete archive of all 15 independently trained checkpoints. The full three-seed model set is under `results/cdt_multi_r_2000/models/` in the historical outputs.
+
+`results/` is for locally generated outputs and is ignored by Git. Keeping only `summary.csv` can be insufficient: `all_runs.csv` is needed for regrouping, uncertainty estimates, and independent reanalysis. Keep `config.json` with every archived experiment. For checkpoint folders, retain the weights **and** their configuration, not only `.h5` files.
+
+### Recommended minimal local `results/` after archiving
+
+```text
+results/
+├── .gitkeep
+└── cdt_multi_r_2000/
+    └── models/               # optional local 15-checkpoint collection
+```
+
+All final figure CSVs and five demonstration checkpoints are already in `examples/`. The full historical experiments, including the 9,000 per-job JSONs and 75 grid reference files, should be archived **outside the repository** before deleting local copies. If future runs must resume from a partial campaign, retain its `jobs/` directory locally instead.
+
+See [`RESULTS_CLEANUP_PLAN.md`](RESULTS_CLEANUP_PLAN.md) for the staged, non-destructive cleanup procedure. **Do not use `git clean -fdx` or delete `results/` before verifying a complete backup and a notebook run.**
+
+## 9. Git policy
+
+Track: `scripts/`, `tests/`, `notebooks/`, `examples/`, `README.md`, environment files, report sources, and appropriate reference material. Do **not** track generated `results/` or `data/` files. Existing `.gitignore` rules already ignore those two root folders, but `examples/` must remain tracked. Check actual behavior with:
+
+```bash
+git status --short
+git ls-files results data examples
+git check-ignore -v examples/checkpoints/R_0.01_seed_42/n.weights.h5
+```
+
+If the final command prints an ignore rule, fix that rule before staging. `git rm --cached` only affects the Git index, not local files; use it only after inspecting what is tracked. **Removing files from the current index does not erase them from earlier Git history.**
+
+## 10. Limitations and next steps
+
+This study demonstrates substantial per-particle statistical benefits of neural Doob guidance for informative observations in the factorized multidimensional CIR experiment. It does **not** establish computational superiority at fixed wall-clock time, nor guarantee the same behavior for correlated or coupled state-space models. Grid-based reference filtering is numerical, and likelihood estimators require careful conventions and adequate Monte Carlo replication. The natural extension would be a coupled diffusion with a genuinely multivariate guidance function, which is outside the present study.
+
+**References:** see the articles stored in `papers/`, especially Chopin, Fulop, Heng and Thiery, *Computational Doob's h-transforms for Online Filtering of Discretely Observed Diffusions* (arXiv:2206.03369), and Elerian, Chib and Shephard (2001), *Likelihood Inference for Discretely Observed Nonlinear Diffusions*.
