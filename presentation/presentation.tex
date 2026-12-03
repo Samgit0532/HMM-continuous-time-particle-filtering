@@ -1,0 +1,200 @@
+\documentclass[11pt,aspectratio=169]{beamer}
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\setbeamercolor{frametitle}{fg=black}
+\setbeamercolor{title}{fg=black}
+\setbeamercolor{structure}{fg=black!70}
+\setbeamerfont{frametitle}{series=\bfseries}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+
+\graphicspath{{figures/}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Normal}{\mathcal{N}}
+
+\title[Neural-Guided Particle Filtering]{Neural-Guided Particle Filtering\\for a Nonlinear Financial Diffusion}
+\subtitle{Doob $h$-transform, learned controls and the bootstrap filter}
+\author{Tobias Vanoverschelde \and Joris Juskevicius \and Andrea Dodani \and Samuel Mace}
+\institute{ENSAE --- Hidden Markov Models and Sequential Monte Carlo}
+\date{}
+
+\begin{document}
+
+% ---------------------------------------------------------------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Problem: filtering a noisily observed CIR rate}
+  \[
+    dY_t=(\alpha-\beta Y_t)\,dt+\sigma\sqrt{Y_t}\,dW_t,\qquad
+    X_k=Y_{t_k}+\varepsilon_k,\quad \varepsilon_k\sim\Normal(0,R)
+  \]
+  \begin{itemize}
+    \item Target: $\pi_k(dy)=\mathbb{P}(Y_{t_k}\in dy\mid X_{0:k})$.
+    \item Bootstrap vs.\ CDT-guided filter as $R$ varies.
+  \end{itemize}
+  \centering
+  \includegraphics[width=.8\textwidth]{observations}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Bootstrap filter as a Feynman--Kac model}
+  \[
+    M_k(y,dy')=p^{\mathrm{CIR}}_\Delta(y,dy'),\qquad
+    G_k(y')=g_R(x_k\mid y')
+  \]
+  \[
+    \mathrm{ESS}=\frac{\bigl(\sum_i w^i\bigr)^2}{\sum_i (w^i)^2},\qquad
+    \mathrm{nESS}\approx\left[\frac{\sqrt{R(R+2s^2)}}{R+s^2}\right]^d,\quad s^2\approx 0.025
+  \]
+  \begin{itemize}
+    \item Propagation ignores $x_k$: small $R$ or large $d$ $\Rightarrow$ degeneracy.
+  \end{itemize}
+  \vspace{.5em}
+  \centering
+  \begin{tabular}{lccc}
+    \toprule
+    nESS (heuristic) & $R=1$ & $R=0.0625$ & $R=0.01$ \\
+    \midrule
+    $d=1$  & $1.00$ & $0.96$ & $0.70$ \\
+    $d=10$ & $1.00$ & $0.65$ & $0.03$ \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{The ideal guided filter}
+  \[
+    M_k^{\mathrm{opt}}(y,dy')\propto p^{\mathrm{CIR}}_\Delta(y,dy')\,g_R(x_k\mid y'),
+    \qquad
+    \eta_{k-1}^{\mathrm{opt}}(y)=\int g_R(x_k\mid y')\,p^{\mathrm{CIR}}_\Delta(y,dy')
+  \]
+  \begin{itemize}
+    \item Particles steered towards $x_k$.
+    \item Not available in closed form.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Continuous time: the Doob $h$-transform}
+  \[
+    h(t,y)=\E\bigl[g_R(x_k\mid Y_{t_k})\mid Y_t=y\bigr],
+    \qquad
+    \partial_t h+\mathcal{L}h=0,\quad h(t_k,\cdot)=g_R(x_k\mid\cdot)
+  \]
+  \[
+    dY_t=\bigl[\alpha-\beta Y_t+\sigma^2Y_t\,\partial_y\log h(t,Y_t)\bigr]dt+\sigma\sqrt{Y_t}\,dW_t
+  \]
+  \begin{itemize}
+    \item $h(t_{k-1},\cdot)=\eta^{\mathrm{opt}}_{k-1}$; the controlled path follows $M^{\mathrm{opt}}$.
+    \item Numerical $h$ by quadrature: exact but expensive.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Learning the control (CDT)}
+  \[
+    V_0=N_0(y_0,x),\qquad
+    dV_t=-\tfrac12 N(\tau,Y_t,x)^2\,dt+N(\tau,Y_t,x)\,dW_t
+  \]
+  \[
+    \mathcal{L}=\E\Bigl[\bigl(V_{t_k}+\log g_R(x\mid Y_{t_k})\bigr)^2\Bigr]
+  \]
+  \begin{itemize}
+    \item $V_t\approx-\log h(t,Y_t)$, $\;N\approx-\sigma\sqrt{y}\,\partial_y\log h$.
+    \item Simulated paths only, no labels; trained offline once per $R$.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Guided particle filter with the learned control}
+  \[
+    \log w=\sum_{j=1}^{20}\Bigl[\log p^{\mathrm{CIR}}_\delta(y_{j}\mid y_{j-1})-\log q_j(y_{j}\mid y_{j-1},x_k)\Bigr]+\log g_R(x_k\mid y_{20})
+  \]
+  \begin{itemize}
+    \item Proposals $q$: Lamperti and lognormal, both positive.
+    \item Exact target whatever the network quality.
+    \item $d>1$: $h_d=\prod_j h_1$, network reused per coordinate.
+  \end{itemize}
+  \vspace{.5em}
+  \centering
+  \begin{tabular}{lc}
+    \toprule
+    Guidance ($R=0.01$, $N=500$) & runtime per run \\
+    \midrule
+    numerical (quadrature) & 109.4 s \\
+    neural & 4.1 s \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Experimental design}
+  \centering
+  \begin{tabular}{ll}
+    \toprule
+    dimension $d$ & 1, 2, 3, 5, 10 \\
+    noise variance $R$ & 0.01, 0.0156, 0.0625, 0.25, 1 \\
+    particles $N$ & 50, 100, 250, 500 \\
+    repetitions & 3 datasets $\times$ 10 filter seeds \\
+    total & 9\,000 runs \\
+    \bottomrule
+  \end{tabular}
+  \vspace{1em}
+  \begin{itemize}
+    \item Accuracy: MC RMSE of the filter mean vs.\ a grid filter.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Weight degeneracy: nESS against $R$}
+  \centering
+  \includegraphics[width=.92\textwidth]{ess_vs_R}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Accuracy against the number of particles ($R=0.01$)}
+  \centering
+  \includegraphics[width=.92\textwidth]{rmse_vs_N}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Accuracy against dimension ($R=0.01$, $N=500$)}
+  \centering
+  \includegraphics[width=.8\textwidth]{rmse_vs_d}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{The gain depends on the noise variance ($d=10$, $N=500$)}
+  \centering
+  \includegraphics[width=.8\textwidth]{rmse_vs_R_d10}
+  \begin{itemize}
+    \item RMSE reduction: 83\% at $R=0.01$, 5\% at $R=1$.
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Likelihood variance and cost ($R=0.01$, $N=500$)}
+  \centering
+  \includegraphics[width=.92\textwidth]{varlogZ_runtime}
+\end{frame}
+
+% ---------------------------------------------------------------
+\begin{frame}{Conclusions and limitations}
+  \begin{itemize}
+    \item Large gain for small $R$ and high $d$; vanishes as $R$ grows.
+    \item Weights stay exact: a poor network costs ESS, not correctness.
+    \item Not yet better at a fixed computing budget.
+    \item Simulated data only; independent coordinates only.
+  \end{itemize}
+\end{frame}
+
+\end{document}
